@@ -1,0 +1,112 @@
+# Alertmanager Configuration for Email Notifications
+# Sends alerts to ruinsravi0445@gmail.com
+
+global:
+  resolve_timeout: 5m
+  # Gmail SMTP Configuration
+  smtp_smarthost: 'smtp.gmail.com:587'
+  smtp_from: 'ruinsravi0445@gmail.com'
+  smtp_auth_username: 'ruinsravi0445@gmail.com'
+  smtp_auth_password: 'epiiopazctomrokt'
+  smtp_require_tls: true
+
+# Inhibition rules - suppress lower severity alerts when higher severity fires
+inhibit_rules:
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal: ['service_name', 'alertname']
+
+# Routing tree for alerts
+route:
+  # Default receiver
+  receiver: 'email-alerts'
+  
+  # Group alerts by service and alert type
+  group_by: ['service_name', 'alertname', 'alert_type']
+  
+  # Wait time before sending first notification
+  group_wait: 30s
+  
+  # Wait time before sending updated notification
+  group_interval: 15m
+  
+  # Minimum time between notifications for same alert
+  repeat_interval: 3h
+  
+  # All health alerts go to email
+  routes:
+    - matchers:
+        - category="health"
+      receiver: 'email-alerts'
+      group_wait: 30s
+      continue: false
+    
+    - matchers:
+        - severity="critical"
+      receiver: 'email-alerts'
+      group_wait: 10s
+      repeat_interval: 1h
+      continue: false
+
+# Notification receivers
+receivers:
+  - name: 'email-alerts'
+    email_configs:
+      - to: 'chatpes240@gmail.com'
+        send_resolved: true
+        headers:
+          Subject: '{{ if eq .Status "firing" }}🚨{{ else }}✅{{ end }} [{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+        html: |
+          <!DOCTYPE html>
+          <html>
+          <head>
+            <style>
+              body { font-family: Arial, sans-serif; margin: 0; padding: 20px; background: #f5f5f5; }
+              .container { max-width: 600px; margin: 0 auto; background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+              .header { padding: 20px; color: white; text-align: center; }
+              .header.firing { background: linear-gradient(135deg, #e74c3c, #c0392b); }
+              .header.resolved { background: linear-gradient(135deg, #27ae60, #229954); }
+              .content { padding: 20px; }
+              .alert-box { background: #f8f9fa; border-left: 4px solid #e74c3c; padding: 15px; margin: 10px 0; border-radius: 4px; }
+              .alert-box.resolved { border-left-color: #27ae60; }
+              .label { display: inline-block; background: #e9ecef; padding: 2px 8px; border-radius: 4px; margin: 2px; font-size: 12px; }
+              .footer { padding: 15px; background: #f8f9fa; text-align: center; font-size: 12px; color: #666; }
+            </style>
+          </head>
+          <body>
+            <div class="container">
+              <div class="header {{ .Status }}">
+                <h1>{{ if eq .Status "firing" }}🚨 Alert Firing{{ else }}✅ Alert Resolved{{ end }}</h1>
+                <p>{{ .CommonLabels.alertname }}</p>
+              </div>
+              <div class="content">
+                {{ range .Alerts }}
+                <div class="alert-box {{ .Status }}">
+                  <h3>{{ .Annotations.summary }}</h3>
+                  <p>{{ .Annotations.description }}</p>
+                  <p><strong>Service:</strong> {{ .Labels.service_name }}</p>
+                  <p><strong>Severity:</strong> <span class="label">{{ .Labels.severity }}</span></p>
+                  {{ if .Annotations.runbook }}
+                  <p><strong>Runbook:</strong> {{ .Annotations.runbook }}</p>
+                  {{ end }}
+                  <p><small>Started: {{ .StartsAt.Format "Jan 02, 2006 15:04:05 MST" }}</small></p>
+                </div>
+                {{ end }}
+              </div>
+              <div class="footer">
+                <p>Sent by Observability Platform Alertmanager</p>
+                <p><a href="http://localhost:9093">View in Alertmanager</a> | <a href="http://localhost:3000">Open Grafana</a></p>
+              </div>
+            </div>
+          </body>
+          </html>
+    # Fallback webhook for testing (always works)
+    webhook_configs:
+      - url: 'http://webhook-receiver:5001/webhook/health'
+        send_resolved: true
+
+# Templates directory
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'

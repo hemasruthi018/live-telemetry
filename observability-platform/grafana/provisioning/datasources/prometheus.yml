@@ -1,0 +1,18 @@
+# Grafana Datasource Provisioning
+# Single Prometheus data source (consolidated)
+
+apiVersion: 1
+
+datasources:
+  # Unified Prometheus (scrapes all services)
+  - name: Prometheus-ObservabilityApp
+    type: prometheus
+    uid: prometheus-observability-app
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: "15s"
+      httpMethod: POST
+    version: 1

@@ -1,0 +1,99 @@
+# Prometheus Alert Rules for Application Health
+# Email alerts sent to ruinsravi0445@gmail.com
+
+groups:
+  # Application Health Alerts
+  - name: application-health
+    interval: 15s
+    rules:
+      # High Error Rate Alert (>5% for 2 minutes)
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum by (service_name) (
+              rate(otel_http_server_duration_milliseconds_count{http_status_code=~"5.."}[2m])
+            )
+            /
+            sum by (service_name) (
+              rate(otel_http_server_duration_milliseconds_count[2m])
+            )
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          category: health
+          alert_type: error_rate
+        annotations:
+          summary: "🚨 High Error Rate on {{ $labels.service_name }}"
+          description: "Service {{ $labels.service_name }} has error rate of {{ $value | humanizePercentage }} (threshold: 5%)"
+          runbook: "Check service logs for errors. Consider scaling or investigating code issues."
+
+      # Service Down Alert (no traffic for 1 minute)
+      - alert: ServiceDown
+        expr: |
+          sum by (service_name) (
+            rate(otel_http_server_duration_milliseconds_count[1m])
+          ) == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: health
+          alert_type: availability
+        annotations:
+          summary: "🔴 Service Down: {{ $labels.service_name }}"
+          description: "No traffic received from {{ $labels.service_name }} for more than 1 minute"
+          runbook: "Check if service container is running. Check for network issues."
+
+      # High Latency Alert (P95 > 500ms for 5 minutes)
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (service_name, le) (
+              rate(otel_http_server_duration_milliseconds_bucket[5m])
+            )
+          ) > 500
+        for: 5m
+        labels:
+          severity: warning
+          category: health
+          alert_type: latency
+        annotations:
+          summary: "⏱️ High Latency on {{ $labels.service_name }}"
+          description: "Service {{ $labels.service_name }} has P95 latency of {{ $value | printf \"%.0f\" }}ms (threshold: 500ms)"
+          runbook: "Check for slow database queries or external dependencies."
+
+      # Timeout Spike Alert (>10% timeout rate for 2 minutes)
+      - alert: TimeoutSpike
+        expr: |
+          (
+            sum by (service_name) (
+              rate(otel_http_server_duration_milliseconds_count{http_status_code="504"}[2m])
+            )
+            /
+            sum by (service_name) (
+              rate(otel_http_server_duration_milliseconds_count[2m])
+            )
+          ) > 0.10
+        for: 2m
+        labels:
+          severity: critical
+          category: health
+          alert_type: timeout
+        annotations:
+          summary: "⏰ Timeout Spike on {{ $labels.service_name }}"
+          description: "Service {{ $labels.service_name }} has timeout rate of {{ $value | humanizePercentage }} (threshold: 10%)"
+          runbook: "Check for slow dependencies or increase timeout settings."
+
+  # Infrastructure alerts
+  - name: infrastructure
+    interval: 15s
+    rules:
+      - alert: OTelCollectorDown
+        expr: up{job="otel-collector"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          category: infrastructure
+        annotations:
+          summary: "🔌 OTel Collector is down"
+          description: "No metrics being collected from services"

@@ -1,0 +1,511 @@
+# Observability Platform - Docker Compose
+# Complete stack for local development and testing
+
+version: '3.8'
+
+services:
+  # ============================================
+  # LocalStack - AWS Cloud Simulation
+  # ============================================
+
+  localstack:
+    image: localstack/localstack:latest
+    container_name: localstack
+    ports:
+      - "4566:4566" # LocalStack Gateway
+      - "4510-4559:4510-4559" # External services
+    environment:
+      - SERVICES=s3,sqs,sns,dynamodb,cloudwatch,logs
+      - DEBUG=1
+      - AWS_DEFAULT_REGION=us-east-1
+    volumes:
+      - localstack_data:/var/lib/localstack
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - observability
+    restart: unless-stopped
+
+  # ============================================
+  # Demo Applications (Simulating AWS ECS/EKS)
+  # ============================================
+
+  order-service:
+    build:
+      context: ./apps/order-service
+      dockerfile: Dockerfile
+    container_name: order-service
+    ports:
+      - "8001:8001"
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - DEPLOYMENT_ENVIRONMENT=aws-production
+      - CLOUD_PROVIDER=aws
+      - AWS_REGION=us-east-1
+      - AWS_ECS_CLUSTER=observability-cluster
+      - AWS_ECS_SERVICE=order-service
+      - AWS_ENDPOINT_URL=http://localstack:4566
+      - MIN_LATENCY_MS=50
+      - MAX_LATENCY_MS=500
+      - ERROR_RATE=0.02
+    depends_on:
+      - otel-collector
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8001/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - observability
+    restart: unless-stopped
+
+  payment-service:
+    build:
+      context: ./apps/payment-service
+      dockerfile: Dockerfile
+    container_name: payment-service
+    ports:
+      - "8002:8002"
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - DEPLOYMENT_ENVIRONMENT=aws-production
+      - CLOUD_PROVIDER=aws
+      - AWS_REGION=us-east-1
+      - AWS_ECS_CLUSTER=observability-cluster
+      - AWS_ECS_SERVICE=payment-service
+      - AWS_ENDPOINT_URL=http://localstack:4566
+      - NOTIFICATION_SERVICE_URL=http://notification-service:8003
+      - MIN_LATENCY_MS=100
+      - MAX_LATENCY_MS=800
+      - ERROR_RATE=0.15
+    depends_on:
+      - otel-collector
+      - notification-service
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8002/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - observability
+    restart: unless-stopped
+
+  notification-service:
+    build:
+      context: ./apps/notification-service
+      dockerfile: Dockerfile
+    container_name: notification-service
+    ports:
+      - "8003:8003"
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - DEPLOYMENT_ENVIRONMENT=aws-production
+      - CLOUD_PROVIDER=aws
+      - AWS_REGION=us-east-1
+      - AWS_ECS_CLUSTER=observability-cluster
+      - AWS_ECS_SERVICE=notification-service
+      - AWS_ENDPOINT_URL=http://localstack:4566
+      - MIN_LATENCY_MS=20
+      - MAX_LATENCY_MS=200
+      - ERROR_RATE=0.03
+    depends_on:
+      - otel-collector
+    healthcheck:
+      test: [ "CMD", "node", "-e", "require('http').get('http://localhost:8003/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1))" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - observability
+    restart: unless-stopped
+
+  # ============================================
+  # OpenTelemetry Collector
+  # ============================================
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.92.0
+    container_name: otel-collector
+    command: [ "--config=/etc/otelcol/config.yaml" ]
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
+      - "8889:8889" # Prometheus metrics endpoint
+      - "8888:8888" # Internal metrics
+      - "13133:13133" # Health check
+    networks:
+      - observability
+    restart: unless-stopped
+
+  # ============================================
+  # Prometheus
+  # ============================================
+
+  prometheus:
+    image: prom/prometheus:v2.48.1
+    container_name: prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=7d'
+      - '--web.enable-lifecycle'
+      - '--web.enable-admin-api'
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - otel-collector
+      - scaleapp-otel-collector
+    healthcheck:
+      test: [ "CMD", "wget", "--spider", "-q", "http://localhost:9090/-/healthy" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - observability
+    restart: unless-stopped
+
+  # ============================================
+  # Alertmanager
+  # ============================================
+
+  alertmanager:
+    image: prom/alertmanager:v0.26.0
+    container_name: alertmanager
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+      - '--web.external-url=http://localhost:9093'
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    ports:
+      - "9093:9093"
+    healthcheck:
+      test: [ "CMD", "wget", "--spider", "-q", "http://localhost:9093/-/healthy" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - observability
+    restart: unless-stopped
+
+  # ============================================
+  # Grafana
+  # ============================================
+
+  grafana:
+    image: grafana/grafana:10.2.3
+    container_name: grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_HTTP_PORT=3000
+      - GF_INSTALL_PLUGINS=
+    volumes:
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    healthcheck:
+      test: [ "CMD", "wget", "--spider", "-q", "http://localhost:3000/api/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - observability
+    restart: unless-stopped
+
+  # ============================================
+  # Alert Webhook Receiver (for demo purposes)
+  # ============================================
+
+  webhook-receiver:
+    image: python:3.11-slim
+    container_name: webhook-receiver
+    command: bash -c "pip install -q flask && python -m flask run --host=0.0.0.0 --port=5001"
+    environment:
+      - FLASK_APP=/tmp/app.py
+    entrypoint: >
+      bash -c ' cat > /tmp/app.py <<EOF from flask import Flask, request import json app = Flask(__name__) @app.route("/webhook/<path:path>", methods=["POST"]) def webhook(path):
+          print(f"Alert on /{path}:")
+          print(json.dumps(request.json, indent=2))
+          return "OK", 200
+      EOF exec python -m flask run --host=0.0.0.0 --port=5001 '
+    ports:
+      - "5001:5001"
+    networks:
+      - observability
+    restart: unless-stopped
+
+  # ============================================
+  # cAdvisor - Container Resource Metrics
+  # ============================================
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.47.2
+    container_name: cadvisor
+    privileged: true
+    ports:
+      - "8080:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    healthcheck:
+      test: [ "CMD", "wget", "--spider", "-q", "http://localhost:8080/healthz" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - observability
+    restart: unless-stopped
+
+  # ============================================
+  # SCALEAPP - Second Application Stack
+  # ============================================
+
+  # ScaleApp OpenTelemetry Collector
+  scaleapp-otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.92.0
+    container_name: scaleapp-otel-collector
+    command: [ "--config=/etc/otelcol/config.yaml" ]
+    volumes:
+      - ./scaleapp-otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4319:4317" # OTLP gRPC (different external port)
+      - "4320:4318" # OTLP HTTP
+      - "8890:8889" # Prometheus metrics endpoint
+    networks:
+      - observability
+    restart: unless-stopped
+
+  # ScaleApp API Service
+  scaleapp-api-service:
+    build:
+      context: ./apps/scaleapp-api-service
+      dockerfile: Dockerfile
+    container_name: scaleapp-api-service
+    ports:
+      - "8004:8004"
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://scaleapp-otel-collector:4317
+      - DEPLOYMENT_ENVIRONMENT=aws-production
+      - CLOUD_PROVIDER=aws
+      - AWS_REGION=us-east-1
+      - AWS_ECS_CLUSTER=scaleapp-cluster
+      - AWS_ECS_SERVICE=scaleapp-api-service
+      - AWS_ENDPOINT_URL=http://localstack:4566
+      - MIN_LATENCY_MS=30
+      - MAX_LATENCY_MS=400
+      - ERROR_RATE=0.04
+    depends_on:
+      - scaleapp-otel-collector
+      - localstack
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8004/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - observability
+    restart: unless-stopped
+
+  # ScaleApp Worker Service
+  scaleapp-worker-service:
+    build:
+      context: ./apps/scaleapp-worker-service
+      dockerfile: Dockerfile
+    container_name: scaleapp-worker-service
+    ports:
+      - "8005:8005"
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://scaleapp-otel-collector:4317
+      - DEPLOYMENT_ENVIRONMENT=aws-production
+      - CLOUD_PROVIDER=aws
+      - AWS_REGION=us-east-1
+      - AWS_ECS_CLUSTER=scaleapp-cluster
+      - AWS_ECS_SERVICE=scaleapp-worker-service
+      - AWS_ENDPOINT_URL=http://localstack:4566
+      - MIN_LATENCY_MS=50
+      - MAX_LATENCY_MS=600
+      - ERROR_RATE=0.03
+    depends_on:
+      - scaleapp-otel-collector
+      - localstack
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8005/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - observability
+    restart: unless-stopped
+
+  # ScaleApp Cache Service
+  scaleapp-cache-service:
+    build:
+      context: ./apps/scaleapp-cache-service
+      dockerfile: Dockerfile
+    container_name: scaleapp-cache-service
+    ports:
+      - "8006:8006"
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://scaleapp-otel-collector:4317
+      - DEPLOYMENT_ENVIRONMENT=aws-production
+      - CLOUD_PROVIDER=aws
+      - AWS_REGION=us-east-1
+      - AWS_ECS_CLUSTER=scaleapp-cluster
+      - AWS_ECS_SERVICE=scaleapp-cache-service
+      - AWS_ENDPOINT_URL=http://localstack:4566
+      - MIN_LATENCY_MS=10
+      - MAX_LATENCY_MS=150
+      - ERROR_RATE=0.02
+    depends_on:
+      - scaleapp-otel-collector
+      - localstack
+    healthcheck:
+      test: [ "CMD", "node", "-e", "require('http').get('http://localhost:8006/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1))" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - observability
+    restart: unless-stopped
+
+  # ============================================
+  # AI Observability Assistant
+  # ============================================
+
+  # Ollama - Local AI Model Server (FREE, no API key needed!)
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - observability
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 16G
+
+  ai-assistant:
+    build:
+      context: ./apps/ai-assistant
+      dockerfile: Dockerfile
+    container_name: ai-assistant
+    ports:
+      - "8090:8080"
+    environment:
+      - USE_OLLAMA=false
+      - OLLAMA_URL=http://ollama:11434
+      - OLLAMA_MODEL=qwen2.5:0.5b
+      - PROMETHEUS_URL=http://prometheus:9090
+      - ALERTMANAGER_URL=http://alertmanager:9093
+      - DATABASE_URL=postgresql://admin:password@analytics-db:5432/analytics
+    depends_on:
+      - prometheus
+      - alertmanager
+      - ollama
+      - analytics-db
+    networks:
+      - observability
+    restart: unless-stopped
+
+  analytics-db:
+    image: postgres:15-alpine
+    container_name: analytics-db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: analytics
+    volumes:
+      - analytics_data:/var/lib/postgresql/data
+      - ./apps/analytics-engine/schema.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - observability
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U admin -d analytics" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  analytics-engine:
+    build:
+      context: ./apps/analytics-engine
+    container_name: analytics-engine
+    environment:
+      DATABASE_URL: postgresql://admin:password@analytics-db:5432/analytics
+      PROMETHEUS_URL: http://prometheus:9090
+      ALERTMANAGER_URL: http://alertmanager:9093
+      JIRA_EMAIL: ${JIRA_EMAIL}
+      JIRA_API_TOKEN: ${JIRA_API_TOKEN}
+      JIRA_PROJECT_KEY: ${JIRA_PROJECT_KEY:-SCRUM}
+      JIRA_ISSUE_TYPE: ${JIRA_ISSUE_TYPE:-Incident}
+    depends_on:
+      analytics-db:
+        condition: service_healthy
+      prometheus:
+        condition: service_started
+    networks:
+      - observability
+    ports:
+      - "8007:8000"
+
+  # ============================================
+  # Traffic Generator - Automated Random Load
+  # ============================================
+  traffic-generator:
+    build:
+      context: ./apps/traffic-generator
+      dockerfile: Dockerfile
+    container_name: traffic-generator
+    depends_on:
+      - order-service
+      - payment-service
+      - notification-service
+      - scaleapp-api-service
+      - scaleapp-worker-service
+      - scaleapp-cache-service
+    networks:
+      - observability
+    environment:
+      - TRAFFIC_MODE=waveform_validation
+    restart: unless-stopped
+
+networks:
+  observability:
+    driver: bridge
+
+volumes:
+  prometheus_data:
+  alertmanager_data:
+  grafana_data:
+  localstack_data:
+
+  ollama_data:
+  analytics_data:

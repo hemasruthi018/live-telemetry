@@ -1,0 +1,56 @@
+# Prometheus Configuration
+# Scrapes metrics from OpenTelemetry Collector and evaluates alert rules
+
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+  external_labels:
+    platform: observability-demo
+    environment: demo
+
+# Alertmanager configuration
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager:9093
+      timeout: 10s
+
+# Rule files for alerting
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+# Scrape configurations
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+    metrics_path: /metrics
+
+  # OpenTelemetry Collector metrics
+  - job_name: 'otel-collector'
+    static_configs:
+      - targets: ['otel-collector:8889']
+    metrics_path: /metrics
+    scrape_interval: 5s
+
+  # ScaleApp Collector metrics (Consolidated - single Prometheus for all services)
+  - job_name: 'scaleapp-otel-collector'
+    static_configs:
+      - targets: ['scaleapp-otel-collector:8889']
+    metrics_path: /metrics
+    scrape_interval: 5s
+
+  # OpenTelemetry Collector internal metrics
+  - job_name: 'otel-collector-internal'
+    static_configs:
+      - targets: ['otel-collector:8888']
+    metrics_path: /metrics
+
+  # cAdvisor - Container resource metrics (CPU, Memory, etc.)
+  - job_name: 'cadvisor'
+    static_configs:
+      - targets: ['cadvisor:8080']
+    metrics_path: /metrics
+    scrape_interval: 5s

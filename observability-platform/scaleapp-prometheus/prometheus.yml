@@ -1,0 +1,31 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+  external_labels:
+    application: scaleapp
+    environment: aws-production
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - scaleapp-alertmanager:9093
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  - job_name: 'scaleapp-otel-collector'
+    static_configs:
+      - targets: ['scaleapp-otel-collector:8889']
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'otel_.*'
+        action: keep
+
+  - job_name: 'scaleapp-services'
+    static_configs:
+      - targets: 
+          - 'scaleapp-api-service:8004'
+          - 'scaleapp-worker-service:8005'
+          - 'scaleapp-cache-service:8006'

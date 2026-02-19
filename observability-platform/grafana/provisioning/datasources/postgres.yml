@@ -1,0 +1,15 @@
+apiVersion: 1
+
+datasources:
+  - name: Analytics-DB
+    type: postgres
+    uid: analytics-postgres
+    url: analytics-db:5432
+    user: admin
+    secureJsonData:
+      password: password
+    database: analytics
+    jsonData:
+      sslmode: "disable"
+      postgresVersion: 1500
+      timescaledb: false

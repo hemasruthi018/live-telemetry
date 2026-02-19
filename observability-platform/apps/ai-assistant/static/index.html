@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Observability Assistant</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            min-height: 100vh;
+            color: #e0e0e0;
+        }
+
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 20px;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .header {
+            text-align: center;
+            padding: 20px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            margin-bottom: 20px;
+        }
+
+        .header h1 {
+            font-size: 28px;
+            background: linear-gradient(135deg, #00d4ff 0%, #7b2cbf 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 8px;
+        }
+
+        .header p {
+            color: #888;
+            font-size: 14px;
+        }
+
+        .status-bar {
+            display: flex;
+            gap: 20px;
+            justify-content: center;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+
+        .status-item {
+            background: rgba(255, 255, 255, 0.05);
+            padding: 12px 20px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 14px;
+        }
+
+        .status-item.healthy {
+            border-left: 3px solid #00ff88;
+        }
+
+        .status-item.warning {
+            border-left: 3px solid #ffaa00;
+        }
+
+        .status-item.error {
+            border-left: 3px solid #ff4444;
+        }
+
+        .chat-container {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 16px;
+            overflow: hidden;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .message {
+            display: flex;
+            gap: 12px;
+            max-width: 85%;
+        }
+
+        .message.user {
+            align-self: flex-end;
+            flex-direction: row-reverse;
+        }
+
+        .message.assistant {
+            align-self: flex-start;
+        }
+
+        .avatar {
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            flex-shrink: 0;
+        }
+
+        .message.user .avatar {
+            background: linear-gradient(135deg, #7b2cbf, #e040fb);
+        }
+
+        .message.assistant .avatar {
+            background: linear-gradient(135deg, #00d4ff, #00ff88);
+        }
+
+        .message-content {
+            background: rgba(255, 255, 255, 0.08);
+            padding: 14px 18px;
+            border-radius: 16px;
+            line-height: 1.6;
+        }
+
+        .message.user .message-content {
+            background: linear-gradient(135deg, #7b2cbf 0%, #e040fb 100%);
+            color: white;
+            border-bottom-right-radius: 4px;
+        }
+
+        .message.assistant .message-content {
+            border-bottom-left-radius: 4px;
+        }
+
+        .message-content h3 {
+            margin: 0 0 10px 0;
+            font-size: 16px;
+            color: #00d4ff;
+        }
+
+        .message-content p {
+            margin: 8px 0;
+        }
+
+        .message-content code {
+            background: rgba(0, 0, 0, 0.3);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 13px;
+        }
+
+        .message-content ul {
+            margin: 8px 0 8px 20px;
+        }
+
+        .message-content li {
+            margin: 4px 0;
+        }
+
+        .input-container {
+            padding: 20px;
+            border-top: 1px solid rgba(255, 255, 255, 0.1);
+            display: flex;
+            gap: 12px;
+        }
+
+        #messageInput {
+            flex: 1;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 12px;
+            padding: 14px 18px;
+            color: white;
+            font-size: 15px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+
+        #messageInput:focus {
+            border-color: #00d4ff;
+        }
+
+        #messageInput::placeholder {
+            color: #666;
+        }
+
+        #sendButton {
+            background: linear-gradient(135deg, #00d4ff 0%, #00ff88 100%);
+            border: none;
+            border-radius: 12px;
+            padding: 14px 24px;
+            color: #1a1a2e;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, opacity 0.2s;
+        }
+
+        #sendButton:hover {
+            transform: scale(1.05);
+        }
+
+        #sendButton:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .quick-actions {
+            display: flex;
+            gap: 10px;
+            padding: 0 20px 15px;
+            flex-wrap: wrap;
+        }
+
+        .quick-action {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 20px;
+            padding: 8px 16px;
+            color: #aaa;
+            font-size: 13px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .quick-action:hover {
+            background: rgba(0, 212, 255, 0.2);
+            border-color: #00d4ff;
+            color: white;
+        }
+
+        .typing-indicator {
+            display: flex;
+            gap: 4px;
+            padding: 8px 0;
+        }
+
+        .typing-indicator span {
+            width: 8px;
+            height: 8px;
+            background: #00d4ff;
+            border-radius: 50%;
+            animation: bounce 1.4s ease-in-out infinite;
+        }
+
+        .typing-indicator span:nth-child(2) {
+            animation-delay: 0.2s;
+        }
+
+        .typing-indicator span:nth-child(3) {
+            animation-delay: 0.4s;
+        }
+
+        @keyframes bounce {
+
+            0%,
+            60%,
+            100% {
+                transform: translateY(0);
+            }
+
+            30% {
+                transform: translateY(-8px);
+            }
+        }
+
+        .markdown-content strong {
+            color: #00d4ff;
+        }
+
+        .markdown-content em {
+            color: #ffaa00;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🤖 AI Observability Assistant</h1>
+            <p>Your intelligent guide to system health and root cause analysis</p>
+        </div>
+
+        <div class="status-bar" id="statusBar">
+            <div class="status-item healthy" id="statusServices">
+                <span>🔄</span> Loading...
+            </div>
+            <div class="status-item" id="statusAlerts">
+                <span>🔔</span> Checking alerts...
+            </div>
+        </div>
+
+        <div class="chat-container">
+            <div class="messages" id="messages">
+                <div class="message assistant">
+                    <div class="avatar">🤖</div>
+                    <div class="message-content">
+                        <h3>Welcome!</h3>
+                        <p>I'm your AI Observability Assistant. I can help you:</p>
+                        <ul>
+                            <li>Check system health and status</li>
+                            <li>Analyze alerts and find root causes</li>
+                            <li>Provide summaries of your services</li>
+                        </ul>
+                        <p>Try asking me something!</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="quick-actions">
+                <button class="quick-action" onclick="sendQuickMessage('What is the current system health?')">📊 System
+                    Health</button>
+                <button class="quick-action" onclick="sendQuickMessage('Are there any active alerts?')">🚨 Check
+                    Alerts</button>
+                <button class="quick-action" onclick="sendQuickMessage('What is causing the current alerts?')">🔍 Root
+                    Cause</button>
+                <button class="quick-action" onclick="sendQuickMessage('Give me a summary of the last hour')">📈
+                    Summary</button>
+            </div>
+
+            <div class="input-container">
+                <input type="text" id="messageInput" placeholder="Ask about your system..."
+                    onkeypress="handleKeyPress(event)">
+                <button id="sendButton" onclick="sendMessage()">Send</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = 'http://localhost:8090';
+
+        async function loadStatus() {
+            try {
+                const response = await fetch(`${API_URL}/api/system-health`);
+                const health = await response.json();
+
+                const obsServices = Object.keys(health.observability_app?.services || {}).length;
+                const scaleServices = Object.keys(health.scaleapp?.services || {}).length;
+                const totalServices = obsServices + scaleServices;
+
+                const obsAlerts = health.observability_app?.alerts?.length || 0;
+                const scaleAlerts = health.scaleapp?.alerts?.length || 0;
+                const totalAlerts = obsAlerts + scaleAlerts;
+
+                document.getElementById('statusServices').innerHTML =
+                    `<span>✅</span> ${totalServices} Services Active`;
+                document.getElementById('statusServices').className = 'status-item healthy';
+
+                if (totalAlerts > 0) {
+                    document.getElementById('statusAlerts').innerHTML =
+                        `<span>⚠️</span> ${totalAlerts} Alerts Firing`;
+                    document.getElementById('statusAlerts').className = 'status-item warning';
+                } else {
+                    document.getElementById('statusAlerts').innerHTML =
+                        `<span>✅</span> No Active Alerts`;
+                    document.getElementById('statusAlerts').className = 'status-item healthy';
+                }
+            } catch (error) {
+                document.getElementById('statusServices').innerHTML =
+                    `<span>❌</span> Connection Error`;
+                document.getElementById('statusServices').className = 'status-item error';
+            }
+        }
+
+        function addMessage(content, isUser = false) {
+            const messagesDiv = document.getElementById('messages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${isUser ? 'user' : 'assistant'}`;
+
+            const avatar = isUser ? '👤' : '🤖';
+            const formattedContent = formatMarkdown(content);
+
+            messageDiv.innerHTML = `
+                <div class="avatar">${avatar}</div>
+                <div class="message-content markdown-content">${formattedContent}</div>
+            `;
+
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function formatMarkdown(text) {
+            return text
+                .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                .replace(/\*(.*?)\*/g, '<em>$1</em>')
+                .replace(/`(.*?)`/g, '<code>$1</code>')
+                .replace(/\n/g, '<br>')
+                .replace(/- (.*?)(<br>|$)/g, '<li>$1</li>')
+                .replace(/(<li>.*<\/li>)+/g, '<ul>$&</ul>');
+        }
+
+        function showTypingIndicator() {
+            const messagesDiv = document.getElementById('messages');
+            const indicatorDiv = document.createElement('div');
+            indicatorDiv.id = 'typingIndicator';
+            indicatorDiv.className = 'message assistant';
+            indicatorDiv.innerHTML = `
+                <div class="avatar">🤖</div>
+                <div class="message-content">
+                    <div class="typing-indicator">
+                        <span></span><span></span><span></span>
+                    </div>
+                </div>
+            `;
+            messagesDiv.appendChild(indicatorDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function hideTypingIndicator() {
+            const indicator = document.getElementById('typingIndicator');
+            if (indicator) indicator.remove();
+        }
+
+        async function sendMessage() {
+            const input = document.getElementById('messageInput');
+            const message = input.value.trim();
+
+            if (!message) return;
+
+            input.value = '';
+            addMessage(message, true);
+
+            document.getElementById('sendButton').disabled = true;
+            showTypingIndicator();
+
+            try {
+                const response = await fetch(`${API_URL}/api/chat`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message })
+                });
+
+                const data = await response.json();
+                hideTypingIndicator();
+                addMessage(data.response);
+
+                // Refresh status
+                loadStatus();
+            } catch (error) {
+                hideTypingIndicator();
+                addMessage('⚠️ Sorry, I encountered an error connecting to the backend. Please check if the AI assistant service is running.');
+            }
+
+            document.getElementById('sendButton').disabled = false;
+        }
+
+        function sendQuickMessage(message) {
+            document.getElementById('messageInput').value = message;
+            sendMessage();
+        }
+
+        function handleKeyPress(event) {
+            if (event.key === 'Enter') {
+                sendMessage();
+            }
+        }
+
+        // Load status on page load
+        loadStatus();
+        setInterval(loadStatus, 30000); // Refresh every 30 seconds
+    </script>
+</body>
+
+</html>
